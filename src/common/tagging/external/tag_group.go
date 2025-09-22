@@ -59,6 +59,11 @@ func (t Tag) SatisfyFilters(block structure.IBlock) bool {
 	copy(blockTags, append(newTags, existingTags...))
 	satisfyFilters := true
 	for filterKey, filterValue := range t.filters {
+		// This means that the filters are ANDed instead of ORed
+		if !satisfyFilters {
+			break
+		}
+
 		switch filterKey {
 		case "tags":
 			for filterTagKey, filterTagValue := range filterValue.(map[interface{}]interface{}) {
