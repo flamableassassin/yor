@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -29,8 +30,9 @@ type TagGroup struct {
 type Tag struct {
 	tags.ITag
 	defaultValue string
-	filters      map[string]interface{}
-	matches      MatchesConfig
+	filters      map[string]any
+	// filters TagFilters
+	matches MatchesConfig
 }
 
 type Config struct {
@@ -41,9 +43,16 @@ type Config struct {
 }
 
 type TagsConfig []struct {
-	TagKey   string                 `yaml:"name"`
-	TagValue TagConfigValue         `yaml:"value"`
-	Filters  map[string]interface{} `yaml:"filters"`
+	TagKey   string         `yaml:"name"`
+	TagValue TagConfigValue `yaml:"value"`
+	Filters  map[string]any `yaml:"filters"`
+	// Filters TagFilters `yaml:"filters"`
+}
+
+type TagFilters struct {
+	tags          []string
+	directory     []string
+	resource_type []string
 }
 
 type TagConfigValue struct {
@@ -51,7 +60,7 @@ type TagConfigValue struct {
 	Matches MatchesConfig `yaml:"matches"`
 }
 
-type MatchesConfig []map[string]interface{}
+type MatchesConfig []map[string]any
 
 func (t Tag) SatisfyFilters(block structure.IBlock) bool {
 	newTags, existingTags := block.GetNewTags(), block.GetExistingTags()
@@ -66,7 +75,7 @@ func (t Tag) SatisfyFilters(block structure.IBlock) bool {
 
 		switch filterKey {
 		case "tags":
-			for filterTagKey, filterTagValue := range filterValue.(map[interface{}]interface{}) {
+			for filterTagKey, filterTagValue := range filterValue.(map[any]any) {
 				strFilterValue := filterTagValue
 				if val, ok := filterTagValue.(int); ok {
 					strFilterValue = strconv.Itoa(val)
@@ -83,44 +92,33 @@ func (t Tag) SatisfyFilters(block structure.IBlock) bool {
 
 		case "directory":
 			prefixes := make([]string, 0)
-			if filterValues, ok := filterValue.([]interface{}); ok {
+			if filterValues, ok := filterValue.([]any); ok {
 				for _, prefix := range filterValues {
 					prefixes = append(prefixes, prefix.(string))
 				}
 			} else {
 				prefixes = append(prefixes, filterValue.(string))
 			}
-			found := false
+			satisfyFilters = false
 			blockFP := block.GetFilePath()
 			logger.Debug(fmt.Sprintf("Testing if block in path %v matches filter [%v]", blockFP, strings.Join(prefixes, ", ")))
+
 			for _, p := range prefixes {
 				if strings.HasPrefix(blockFP, p) {
-					found = true
+					satisfyFilters = true
 					break
 				}
-			}
-			if !found {
-				satisfyFilters = false
 			}
 
 		case "resource_type":
-			// Allowing the filter value to be a string or an array of strings
 			allowedResourceTypes := make([]string, 0)
-			if filterValues, ok := filterValue.([]interface{}); ok {
-				for _, resourceType := range filterValues {
-					allowedResourceTypes = append(allowedResourceTypes, resourceType.(string))
-				}
-			} else {
-				allowedResourceTypes = append(allowedResourceTypes, filterValue.(string))
-			}
+
+			filterValues := filterValue.([]string)
+			allowedResourceTypes = append(allowedResourceTypes, filterValues...)
+
 			resourceType := block.GetResourceType()
 
-			for _, r := range allowedResourceTypes {
-				satisfyFilters = r == resourceType
-				if satisfyFilters {
-					break
-				}
-			}
+			satisfyFilters = slices.Contains(allowedResourceTypes, resourceType)
 
 		}
 	}
@@ -221,9 +219,9 @@ func (t *TagGroup) CalculateTagValue(block structure.IBlock, tag Tag) (tags.ITag
 				switch matchType := matchObj.(type) {
 				case string:
 					retTag.Value = evaluateTemplateVariable(matchType)
-				case map[interface{}]interface{}:
+				case map[any]any:
 					matching := true
-					for tagName, tagMatch := range matchType["tags"].(map[interface{}]interface{}) {
+					for tagName, tagMatch := range matchType["tags"].(map[any]any) {
 						foundTag := false
 						switch tagMatchV := tagMatch.(type) {
 						case string:
@@ -234,8 +232,8 @@ func (t *TagGroup) CalculateTagValue(block structure.IBlock, tag Tag) (tags.ITag
 									break
 								}
 							}
-						case []string, []interface{}:
-							if tagMatchTypeSwitch, ok := tagMatchV.([]interface{}); ok {
+						case []string, []any:
+							if tagMatchTypeSwitch, ok := tagMatchV.([]any); ok {
 								tagMatchStrings := make([]string, len(tagMatchTypeSwitch))
 								for i := range tagMatchTypeSwitch {
 									tagMatchStrings[i] = tagMatchTypeSwitch[i].(string)
@@ -331,7 +329,7 @@ func evaluateTemplateVariable(val string) string {
 	return val
 }
 
-func parseExternalTag(tagValueObj TagConfigValue, tagKey string, groupFilters map[string]interface{}) (Tag, error) {
+func parseExternalTag(tagValueObj TagConfigValue, tagKey string, groupFilters map[string]any) (Tag, error) {
 	var parsedTag = Tag{filters: groupFilters}
 	if tagValueObj.Matches == nil && tagValueObj.Default == "" {
 		return Tag{}, fmt.Errorf("please specify either a default tag value and/or a computed tag value")
