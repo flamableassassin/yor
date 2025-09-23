@@ -92,13 +92,10 @@ func (t Tag) SatisfyFilters(block structure.IBlock) bool {
 
 		case "directory":
 			prefixes := make([]string, 0)
-			if filterValues, ok := filterValue.([]any); ok {
-				for _, prefix := range filterValues {
-					prefixes = append(prefixes, prefix.(string))
-				}
-			} else {
-				prefixes = append(prefixes, filterValue.(string))
-			}
+
+			filterValues := filterValue.([]string)
+			prefixes = append(prefixes, filterValues...)
+
 			satisfyFilters = false
 			blockFP := block.GetFilePath()
 			logger.Debug(fmt.Sprintf("Testing if block in path %v matches filter [%v]", blockFP, strings.Join(prefixes, ", ")))
