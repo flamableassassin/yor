@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -13,7 +14,7 @@ import (
 	"github.com/bridgecrewio/yor/src/common/tagging"
 	"github.com/bridgecrewio/yor/src/common/tagging/tags"
 	"github.com/bridgecrewio/yor/src/common/utils"
-	"gopkg.in/yaml.v2"
+	"github.com/goccy/go-yaml"
 )
 
 var EnvVariableRegex = regexp.MustCompile(`\${env:([^\s]+)}`)
@@ -29,29 +30,36 @@ type TagGroup struct {
 type Tag struct {
 	tags.ITag
 	defaultValue string
-	filters      map[string]interface{}
+	filters      map[string]any
 	matches      MatchesConfig
 }
 
 type Config struct {
 	TagGroups []struct {
-		TagGroupName string     `yaml:"name"`
-		Tags         TagsConfig `yaml:"tags"`
-	} `yaml:"tag_groups"`
+		TagGroupName string     `yaml:"name" json:"name"`
+		Tags         TagsConfig `yaml:"tags" json:"tags"`
+	} `yaml:"tag_groups" json:"tag_groups"`
 }
 
 type TagsConfig []struct {
-	TagKey   string                 `yaml:"name"`
-	TagValue TagConfigValue         `yaml:"value"`
-	Filters  map[string]interface{} `yaml:"filters"`
+	TagKey   string         `yaml:"name" json:"name"`
+	TagValue TagConfigValue `yaml:"value" json:"value"`
+	// Filters  TagFilters     `yaml:"filters,omitempty" json:"filters,omitempty"`
+	Filters map[string]any `yaml:"filters,omitempty" json:"filters,omitempty"`
+}
+
+type TagFilters struct {
+	Tags          map[string]any `yaml:"tags,omitempty" json:"tags,omitempty"`
+	Directory     string         `yaml:"directory,omitempty" json:"directory,omitempty"`
+	Resource_type string         `yaml:"resource_type,omitempty" json:"resource_type,omitempty"`
 }
 
 type TagConfigValue struct {
-	Default string        `yaml:"default"`
-	Matches MatchesConfig `yaml:"matches"`
+	Default string        `yaml:"default" json:"default"`
+	Matches MatchesConfig `yaml:"matches" json:"matches"`
 }
 
-type MatchesConfig []map[string]interface{}
+type MatchesConfig []map[string]any
 
 func (t Tag) SatisfyFilters(block structure.IBlock) bool {
 	newTags, existingTags := block.GetNewTags(), block.GetExistingTags()
@@ -59,9 +67,14 @@ func (t Tag) SatisfyFilters(block structure.IBlock) bool {
 	copy(blockTags, append(newTags, existingTags...))
 	satisfyFilters := true
 	for filterKey, filterValue := range t.filters {
+		// This means that the filters are ANDed instead of ORed
+		if !satisfyFilters {
+			break
+		}
+
 		switch filterKey {
 		case "tags":
-			for filterTagKey, filterTagValue := range filterValue.(map[interface{}]interface{}) {
+			for filterTagKey, filterTagValue := range filterValue.(map[any]any) {
 				strFilterValue := filterTagValue
 				if val, ok := filterTagValue.(int); ok {
 					strFilterValue = strconv.Itoa(val)
@@ -78,44 +91,30 @@ func (t Tag) SatisfyFilters(block structure.IBlock) bool {
 
 		case "directory":
 			prefixes := make([]string, 0)
-			if filterValues, ok := filterValue.([]interface{}); ok {
-				for _, prefix := range filterValues {
-					prefixes = append(prefixes, prefix.(string))
-				}
-			} else {
-				prefixes = append(prefixes, filterValue.(string))
-			}
-			found := false
+
+			filterValues := filterValue.([]string)
+			prefixes = append(prefixes, filterValues...)
+
+			satisfyFilters = false
 			blockFP := block.GetFilePath()
 			logger.Debug(fmt.Sprintf("Testing if block in path %v matches filter [%v]", blockFP, strings.Join(prefixes, ", ")))
+
 			for _, p := range prefixes {
 				if strings.HasPrefix(blockFP, p) {
-					found = true
+					satisfyFilters = true
 					break
 				}
-			}
-			if !found {
-				satisfyFilters = false
 			}
 
 		case "resource_type":
-			// Allowing the filter value to be a string or an array of strings
 			allowedResourceTypes := make([]string, 0)
-			if filterValues, ok := filterValue.([]interface{}); ok {
-				for _, resourceType := range filterValues {
-					allowedResourceTypes = append(allowedResourceTypes, resourceType.(string))
-				}
-			} else {
-				allowedResourceTypes = append(allowedResourceTypes, filterValue.(string))
-			}
+
+			filterValues := filterValue.([]string)
+			allowedResourceTypes = append(allowedResourceTypes, filterValues...)
+
 			resourceType := block.GetResourceType()
 
-			for _, r := range allowedResourceTypes {
-				satisfyFilters = r == resourceType
-				if satisfyFilters {
-					break
-				}
-			}
+			satisfyFilters = slices.Contains(allowedResourceTypes, resourceType)
 
 		}
 	}
@@ -209,6 +208,7 @@ func (t *TagGroup) CalculateTagValue(block structure.IBlock, tag Tag) (tags.ITag
 	retTag.Value = evaluateTemplateVariable(tag.defaultValue)
 	blockTags := append(block.GetExistingTags(), block.GetNewTags()...)
 	gitModifiersCounts := make(map[string]int)
+	// Tag matching
 	if len(tag.matches) > 0 {
 		for _, matchEntry := range tag.matches {
 			for matchValue, matchObj := range matchEntry {
@@ -216,9 +216,9 @@ func (t *TagGroup) CalculateTagValue(block structure.IBlock, tag Tag) (tags.ITag
 				switch matchType := matchObj.(type) {
 				case string:
 					retTag.Value = evaluateTemplateVariable(matchType)
-				case map[interface{}]interface{}:
+				case map[any]any:
 					matching := true
-					for tagName, tagMatch := range matchType["tags"].(map[interface{}]interface{}) {
+					for tagName, tagMatch := range matchType["tags"].(map[any]any) {
 						foundTag := false
 						switch tagMatchV := tagMatch.(type) {
 						case string:
@@ -229,8 +229,8 @@ func (t *TagGroup) CalculateTagValue(block structure.IBlock, tag Tag) (tags.ITag
 									break
 								}
 							}
-						case []string, []interface{}:
-							if tagMatchTypeSwitch, ok := tagMatchV.([]interface{}); ok {
+						case []string, []any:
+							if tagMatchTypeSwitch, ok := tagMatchV.([]any); ok {
 								tagMatchStrings := make([]string, len(tagMatchTypeSwitch))
 								for i := range tagMatchTypeSwitch {
 									tagMatchStrings[i] = tagMatchTypeSwitch[i].(string)
@@ -326,7 +326,7 @@ func evaluateTemplateVariable(val string) string {
 	return val
 }
 
-func parseExternalTag(tagValueObj TagConfigValue, tagKey string, groupFilters map[string]interface{}) (Tag, error) {
+func parseExternalTag(tagValueObj TagConfigValue, tagKey string, groupFilters map[string]any) (Tag, error) {
 	var parsedTag = Tag{filters: groupFilters}
 	if tagValueObj.Matches == nil && tagValueObj.Default == "" {
 		return Tag{}, fmt.Errorf("please specify either a default tag value and/or a computed tag value")
