@@ -14,7 +14,7 @@ import (
 	"github.com/bridgecrewio/yor/src/common/tagging"
 	"github.com/bridgecrewio/yor/src/common/tagging/tags"
 	"github.com/bridgecrewio/yor/src/common/utils"
-	"gopkg.in/yaml.v2"
+	"github.com/goccy/go-yaml"
 )
 
 var EnvVariableRegex = regexp.MustCompile(`\${env:([^\s]+)}`)
@@ -31,33 +31,32 @@ type Tag struct {
 	tags.ITag
 	defaultValue string
 	filters      map[string]any
-	// filters TagFilters
-	matches MatchesConfig
+	matches      MatchesConfig
 }
 
 type Config struct {
 	TagGroups []struct {
-		TagGroupName string     `yaml:"name"`
-		Tags         TagsConfig `yaml:"tags"`
-	} `yaml:"tag_groups"`
+		TagGroupName string     `yaml:"name" json:"name"`
+		Tags         TagsConfig `yaml:"tags" json:"tags"`
+	} `yaml:"tag_groups" json:"tag_groups"`
 }
 
 type TagsConfig []struct {
-	TagKey   string         `yaml:"name"`
-	TagValue TagConfigValue `yaml:"value"`
-	Filters  map[string]any `yaml:"filters"`
-	// Filters TagFilters `yaml:"filters"`
+	TagKey   string         `yaml:"name" json:"name"`
+	TagValue TagConfigValue `yaml:"value" json:"value"`
+	// Filters  TagFilters     `yaml:"filters,omitempty" json:"filters,omitempty"`
+	Filters map[string]any `yaml:"filters,omitempty" json:"filters,omitempty"`
 }
 
 type TagFilters struct {
-	tags          []string
-	directory     []string
-	resource_type []string
+	Tags          map[string]any `yaml:"tags,omitempty" json:"tags,omitempty"`
+	Directory     string         `yaml:"directory,omitempty" json:"directory,omitempty"`
+	Resource_type string         `yaml:"resource_type,omitempty" json:"resource_type,omitempty"`
 }
 
 type TagConfigValue struct {
-	Default string        `yaml:"default"`
-	Matches MatchesConfig `yaml:"matches"`
+	Default string        `yaml:"default" json:"default"`
+	Matches MatchesConfig `yaml:"matches" json:"matches"`
 }
 
 type MatchesConfig []map[string]any
